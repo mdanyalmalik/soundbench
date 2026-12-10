@@ -154,3 +154,83 @@ export function patchFromModel(x: unknown): ValidateResult {
   if (!isObj(x)) return { ok: false, errors: ['model output must be an object'] };
   return validatePatch({ schema_version: PATCH_SCHEMA_VERSION, engine: ENGINE_ID, ...x });
 }
+
+// ---- Patch v2: Stable Audio sample + sampler (the final model). v1 FM patches stay valid. ----
+import { SAMPLER_KEYS, SAMPLER_SPECS, type SamplerParams } from './sampler.ts';
+
+export const SAMPLER_ENGINE_ID = 'soundbench-sampler/1' as const;
+
+export interface SampleSourceInfo {
+  /** private Storage path, e.g. samples/<uid>/<id>.wav */
+  sample_path: string;
+  stable_prompt: string;
+  model: string;
+  seed: string | null;
+  /** fractional MIDI pitch of the recorded note */
+  root_midi: number;
+  onset_s: number;
+  end_s: number | null;
+}
+
+export interface SamplerPatch {
+  schema_version: 2;
+  engine: typeof SAMPLER_ENGINE_ID;
+  name: string;
+  description: string;
+  source: SampleSourceInfo;
+  params: SamplerParams;
+}
+
+export type AnyPatch = Patch | SamplerPatch;
+
+export const isSamplerPatch = (p: unknown): p is SamplerPatch =>
+  isObj(p) && p.engine === SAMPLER_ENGINE_ID;
+
+export type ValidateAnyResult = { ok: true; patch: AnyPatch } | { ok: false; errors: string[] };
+
+function validateSamplerPatch(x: Record<string, unknown>): ValidateAnyResult {
+  const errors: string[] = [];
+  if (x.schema_version !== 2) errors.push('schema_version must be 2');
+  if (typeof x.name !== 'string' || !x.name.trim() || x.name.length > 60) errors.push('name must be a 1–60 char string');
+  if (typeof x.description !== 'string' || x.description.length > 200) errors.push('description must be a string ≤200 chars');
+  for (const k of Object.keys(x)) if (!['schema_version', 'engine', 'name', 'description', 'source', 'params'].includes(k)) errors.push(`unknown key "${k}"`);
+  const s = x.source;
+  if (!isObj(s)) errors.push('source must be an object');
+  else {
+    if (typeof s.sample_path !== 'string' || !s.sample_path) errors.push('source.sample_path required');
+    if (typeof s.stable_prompt !== 'string') errors.push('source.stable_prompt must be a string');
+    if (typeof s.model !== 'string') errors.push('source.model must be a string');
+    if (s.seed !== null && typeof s.seed !== 'string') errors.push('source.seed must be a string or null');
+    if (typeof s.root_midi !== 'number' || !Number.isFinite(s.root_midi) || s.root_midi < 12 || s.root_midi > 120) errors.push('source.root_midi must be 12–120');
+    if (typeof s.onset_s !== 'number' || !(s.onset_s >= 0)) errors.push('source.onset_s must be ≥ 0');
+    if (s.end_s !== null && (typeof s.end_s !== 'number' || !(s.end_s > (s.onset_s as number)))) errors.push('source.end_s must be null or > onset_s');
+  }
+  const p = x.params;
+  if (!isObj(p)) errors.push('params must be an object');
+  else {
+    for (const k of Object.keys(p)) if (!(k in SAMPLER_SPECS)) errors.push(`unknown param "${k}"`);
+    for (const k of SAMPLER_KEYS) {
+      const v = p[k], sp = SAMPLER_SPECS[k];
+      if (typeof v !== 'number' || !Number.isFinite(v)) errors.push(`${k} must be a number`);
+      else if (v < sp.min || v > sp.max) errors.push(`${k}=${v} outside ${sp.min}–${sp.max}`);
+    }
+  }
+  return errors.length ? { ok: false, errors } : { ok: true, patch: x as unknown as SamplerPatch };
+}
+
+/** Validates either engine's patch (v1 FM or v2 sampler). */
+export function validateAnyPatch(x: unknown): ValidateAnyResult {
+  if (!isObj(x)) return { ok: false, errors: ['patch must be an object'] };
+  if (x.engine === SAMPLER_ENGINE_ID) return validateSamplerPatch(x);
+  return validatePatch(x);
+}
+
+/** Like migratePatch, but keeps valid sampler patches. Invalid sampler patches throw (their sample can't be invented). */
+export function migrateAnyPatch(x: unknown): AnyPatch {
+  if (isSamplerPatch(x)) {
+    const v = validateSamplerPatch(x as unknown as Record<string, unknown>);
+    if (!v.ok) throw new Error('invalid sampler patch: ' + v.errors.join('; '));
+    return v.patch;
+  }
+  return migratePatch(x);
+}

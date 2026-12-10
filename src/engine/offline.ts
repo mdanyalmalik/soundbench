@@ -109,3 +109,22 @@ export function decodeWav(buf: ArrayBuffer): { sampleRate: number; channels: Flo
   }
   throw new Error('no data chunk');
 }
+
+// ---- Either engine ----
+import { isSamplerPatch, type AnyPatch, type SamplerPatch } from './patch.ts';
+import { renderSamplerPatch, sourceFromPatch, type SamplerSource } from './sampler.ts';
+
+/** Decode a v2 patch's sample WAV into a ready SamplerSource. */
+export function loadSampleSource(patch: SamplerPatch, wav: ArrayBuffer): SamplerSource {
+  const { channels, sampleRate } = decodeWav(wav);
+  return sourceFromPatch(patch.source, channels, sampleRate);
+}
+
+/** Offline render for either engine. Sampler patches need their decoded source. */
+export function renderPatch(patch: AnyPatch, events: MidiEvent[], opts: RenderOptions, source?: SamplerSource): Float32Array[] {
+  if (isSamplerPatch(patch)) {
+    if (!source) throw new Error('sampler patch needs its SamplerSource (loadSampleSource)');
+    return renderSamplerPatch(source, patch.params, events, opts);
+  }
+  return renderOffline(patch, events, opts);
+}

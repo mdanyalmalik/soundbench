@@ -92,43 +92,145 @@ export function validateSamplerParams(x: unknown): { ok: true; params: SamplerPa
   return errors.length ? { ok: false, errors } : { ok: true, params: o as SamplerParams };
 }
 
-/** Sampler + envelope + tone + reverb, at the engine's fixed playback gain. Stereo, post-effects. */
-export function renderSamplerPatch(src: SamplerSource, p: SamplerParams, events: MidiEvent[], opts: { sampleRate: number; durationS: number }): Float32Array[] {
+interface SVoice { note: number; pos: number; step: number; vel: number; att: number; hold: number; rel: number; kr: number; released: boolean; active: boolean }
+
+/** Realtime polyphonic sampler with envelope, tone, reverb (same API shape as FmSynth). Used by the worklet and offline. */
+export class SamplerSynth {
+  readonly sampleRate: number;
+  peak = 0;
+  private src: SamplerSource;
+  private ins: Float32Array[];
+  private len = 0;
+  private start0 = 0;
+  private tailFade = 1;
+  private p!: SamplerParams;
+  private ka = 0; private kh = 0; private kr = 0; private g = 0;
+  private voices: SVoice[] = [];
+  private lpL = new LowPass();
+  private lpR = new LowPass();
+  private reverb: Reverb;
+  private safetyClip: boolean;
+
+  constructor(sampleRate: number, src: SamplerSource, params: SamplerParams, opts: { safetyClip?: boolean } = {}) {
+    this.sampleRate = sampleRate;
+    this.reverb = new Reverb(sampleRate);
+    this.safetyClip = opts.safetyClip ?? true;
+    this.src = src;
+    this.ins = [];
+    this.setSource(src);
+    this.setParams(params);
+  }
+
+  setSource(src: SamplerSource) {
+    this.src = src;
+    this.ins = src.channels.length === 1 ? [src.channels[0], src.channels[0]] : src.channels.slice(0, 2);
+    this.len = src.end != null && src.end > src.onset ? Math.min(src.end, this.ins[0].length) : this.ins[0].length;
+    this.start0 = Math.max(0, src.onset - Math.round(0.002 * src.sampleRate));
+    this.tailFade = Math.max(1, Math.round(0.02 * src.sampleRate));
+    this.voices = [];
+  }
+
+  getSource() { return this.src; }
+
+  setParams(p: SamplerParams) {
+    const sr = this.sampleRate;
+    this.p = p;
+    this.ka = Math.exp(-1 / (p.attack_s * sr));
+    this.kh = Math.exp(-1 / (p.hold_decay_s * sr));
+    this.kr = Math.exp(-1 / (p.release_s * sr));
+    this.lpL.set(p.tone_hz, sr); this.lpR.set(p.tone_hz, sr);
+    this.reverb.setSize(p.reverb_size_s);
+    this.g = 0.5 * dbToGain(p.gain_db); // sampler master: sources are peak-normalized, so this lands near the FM engine's level
+  }
+
+  noteOn(note: number, velocity: number) {
+    for (const v of this.voices) if (v.active && v.note === note && !v.released) { v.released = true; v.kr = Math.exp(-1 / (0.006 * this.sampleRate)); }
+    this.voices = this.voices.filter((v) => v.active);
+    if (this.voices.length >= 32) this.voices.shift();
+    this.voices.push({
+      note, pos: this.start0, step: Math.pow(2, (note - this.src.rootMidi) / 12) * (this.src.sampleRate / this.sampleRate),
+      vel: Math.min(1, Math.max(0, velocity)), att: 1, hold: 1, rel: 1, kr: this.kr, released: false, active: true,
+    });
+  }
+
+  noteOff(note: number) {
+    for (const v of this.voices) if (v.active && v.note === note && !v.released) { v.released = true; v.kr = this.kr; }
+  }
+
+  allNotesOff() { for (const v of this.voices) if (v.active && !v.released) { v.released = true; v.kr = this.kr; } }
+
+  activeVoices() { return this.voices.filter((v) => v.active).length; }
+
+  process(L: Float32Array, R: Float32Array, from = 0, to = L.length) {
+    L.fill(0, from, to); R.fill(0, from, to);
+    const { ins, len, tailFade, ka, kh } = this;
+    const hasEnd = this.src.end != null;
+    const [xl, xr] = ins;
+    for (const v of this.voices) {
+      if (!v.active) continue;
+      let { pos, att, hold, rel } = v;
+      for (let i = from; i < to; i++) {
+        const k = Math.floor(pos);
+        if (k + 2 >= len || rel < 1e-5) { v.active = false; break; }
+        const f = pos - k;
+        const tail = hasEnd ? Math.min(1, (len - pos) / tailFade) : 1;
+        const env = v.vel * (1 - att) * hold * rel * tail;
+        let xm = k > 0 ? xl[k - 1] : xl[k], x0 = xl[k], x1 = xl[k + 1], x2 = xl[k + 2];
+        L[i] += env * ((((0.5 * (x2 - xm) + 1.5 * (x0 - x1)) * f + (xm - 2.5 * x0 + 2 * x1 - 0.5 * x2)) * f + 0.5 * (x1 - xm)) * f + x0);
+        xm = k > 0 ? xr[k - 1] : xr[k]; x0 = xr[k]; x1 = xr[k + 1]; x2 = xr[k + 2];
+        R[i] += env * ((((0.5 * (x2 - xm) + 1.5 * (x0 - x1)) * f + (xm - 2.5 * x0 + 2 * x1 - 0.5 * x2)) * f + 0.5 * (x1 - xm)) * f + x0);
+        att *= ka; hold *= kh; if (v.released) rel *= v.kr;
+        pos += v.step;
+      }
+      v.pos = pos; v.att = att; v.hold = hold; v.rel = rel;
+    }
+    this.lpL.process(L, from, to); this.lpR.process(R, from, to);
+    this.reverb.process(L, R, from, to, this.p.reverb_mix);
+    const g = this.g;
+    let peak = this.peak;
+    for (let i = from; i < to; i++) {
+      let l = L[i] * g, r = R[i] * g;
+      const al = Math.abs(l), ar = Math.abs(r);
+      if (al > peak) peak = al;
+      if (ar > peak) peak = ar;
+      if (this.safetyClip) {
+        if (al > 0.9) l = Math.sign(l) * (0.9 + 0.1 * Math.tanh((al - 0.9) / 0.1));
+        if (ar > 0.9) r = Math.sign(r) * (0.9 + 0.1 * Math.tanh((ar - 0.9) / 0.1));
+      }
+      L[i] = l; R[i] = r;
+    }
+    this.peak = peak;
+  }
+}
+
+/** Offline render of MIDI events through the sampler (post-effects stereo). */
+export function renderSamplerPatch(src: SamplerSource, p: SamplerParams, events: MidiEvent[], opts: { sampleRate: number; durationS: number; safetyClip?: boolean }): Float32Array[] {
   const sr = opts.sampleRate;
   const n = Math.round(opts.durationS * sr);
-  const ins = src.channels.length === 1 ? [src.channels[0], src.channels[0]] : src.channels.slice(0, 2);
-  const len = src.end != null && src.end > src.onset ? Math.min(src.end, ins[0].length) : ins[0].length;
-  const tailFade = Math.round(0.02 * src.sampleRate);
   const L = new Float32Array(n), R = new Float32Array(n);
-  const start0 = Math.max(0, src.onset - Math.round(0.002 * src.sampleRate));
-  const ka = Math.exp(-1 / (p.attack_s * sr)), kh = Math.exp(-1 / (p.hold_decay_s * sr)), kr = Math.exp(-1 / (p.release_s * sr));
-  for (const on of events.filter((e) => e.type === 'on')) {
-    const off = events.find((e) => e.type === 'off' && e.note === on.note && e.t > on.t);
-    const step = Math.pow(2, (on.note - src.rootMidi) / 12) * (src.sampleRate / sr);
-    const pos0 = Math.round(on.t * sr), offAt = off ? Math.round(off.t * sr) : Infinity;
-    let att = 1, hold = 1, rel = 1;
-    for (let i = 0; pos0 + i < n; i++) {
-      const q = start0 + i * step, k = Math.floor(q);
-      if (k + 2 >= len) break;
-      if (pos0 + i >= offAt) { rel *= kr; if (rel < 1e-5) break; }
-      const f = q - k;
-      const tail = src.end != null ? Math.min(1, (len - q) / tailFade) : 1;
-      const env = on.velocity * (1 - att) * hold * rel * tail;
-      att *= ka; hold *= kh;
-      for (let c = 0; c < 2; c++) {
-        const x = ins[c];
-        const xm = k > 0 ? x[k - 1] : x[k], x0 = x[k], x1 = x[k + 1], x2 = x[k + 2];
-        const c1 = 0.5 * (x1 - xm), c2 = xm - 2.5 * x0 + 2 * x1 - 0.5 * x2, c3 = 0.5 * (x2 - xm) + 1.5 * (x0 - x1);
-        (c ? R : L)[pos0 + i] += env * (((c3 * f + c2) * f + c1) * f + x0);
-      }
+  const synth = new SamplerSynth(sr, src, p, { safetyClip: opts.safetyClip ?? false });
+  const sorted = [...events].sort((a, b) => a.t - b.t);
+  let pos = 0, e = 0;
+  while (pos < n) {
+    while (e < sorted.length && Math.round(sorted[e].t * sr) <= pos) {
+      const ev = sorted[e++];
+      if (ev.type === 'on') synth.noteOn(ev.note, ev.velocity); else synth.noteOff(ev.note);
     }
+    let end = Math.min(n, pos + 128);
+    if (e < sorted.length) end = Math.min(end, Math.max(pos + 1, Math.round(sorted[e].t * sr)));
+    synth.process(L, R, pos, end);
+    pos = end;
   }
-  const lpL = new LowPass(), lpR = new LowPass();
-  lpL.set(p.tone_hz, sr); lpR.set(p.tone_hz, sr);
-  lpL.process(L, 0, n); lpR.process(R, 0, n);
-  const rv = new Reverb(sr); rv.setSize(p.reverb_size_s);
-  rv.process(L, R, 0, n, p.reverb_mix);
-  const g = 0.28 * dbToGain(p.gain_db);
-  for (let i = 0; i < n; i++) { L[i] *= g; R[i] *= g; }
   return [L, R];
+}
+
+/** Build a SamplerSource from a v2 patch's source fields and its decoded WAV channels.
+ * The note region is peak-normalized to 0.9 (gain capped at +30 dB) so every generated sample plays at a consistent level. */
+export function sourceFromPatch(info: { root_midi: number; onset_s: number; end_s: number | null }, channels: Float32Array[], sampleRate: number): SamplerSource {
+  const onset = Math.round(info.onset_s * sampleRate);
+  const end = info.end_s == null ? undefined : Math.round(info.end_s * sampleRate);
+  let peak = 0;
+  for (const c of channels) for (let i = onset; i < (end ?? c.length); i++) peak = Math.max(peak, Math.abs(c[i]));
+  const g = peak > 0 ? Math.min(0.9 / peak, 31.6) : 1;
+  return { channels: channels.map((c) => c.map((x) => x * g)), sampleRate, rootMidi: info.root_midi, onset, end };
 }

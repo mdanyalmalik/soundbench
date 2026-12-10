@@ -6,4 +6,6 @@ export * from './offline.ts';
 export * from './prompts.ts';
 export { FmSynth, midiToHz, dbToGain } from './dsp.ts';
 export { renderSpectrogramPng } from './spectrogram.ts';
+export * from './sampler.ts';
+export { detectPitch, detectNextOnset, toMono } from './pitch.ts';
 export { SynthEngine } from './browser.ts';

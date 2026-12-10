@@ -1,6 +1,7 @@
 // Browser-side SynthEngine: wraps the AudioWorklet. Its `output` is post-effects audio.
 import workletUrl from './worklet.ts?worker&url';
-import type { Patch } from './patch.ts';
+import { isSamplerPatch, type AnyPatch } from './patch.ts';
+import type { SamplerSource } from './sampler.ts';
 
 const loaded = new WeakSet<BaseAudioContext>();
 
@@ -14,7 +15,7 @@ export class SynthEngine {
     this.output = node;
   }
 
-  static async create(ctx: BaseAudioContext, patch?: Patch): Promise<SynthEngine> {
+  static async create(ctx: BaseAudioContext, patch?: AnyPatch, source?: SamplerSource): Promise<SynthEngine> {
     if (!loaded.has(ctx)) {
       await ctx.audioWorklet.addModule(workletUrl);
       loaded.add(ctx);
@@ -25,12 +26,22 @@ export class SynthEngine {
       outputChannelCount: [2],
     });
     const engine = new SynthEngine(ctx, node);
-    if (patch) engine.setPatch(patch);
+    if (patch) engine.setPatch(patch, source);
     return engine;
   }
 
-  setPatch(patch: Patch) {
-    this.node.port.postMessage({ type: 'patch', patch });
+  private sentSource: SamplerSource | null = null;
+
+  /** Sampler (v2) patches need their decoded source (loadSampleSource); it is sent to the worklet once per source. */
+  setPatch(patch: AnyPatch, source?: SamplerSource) {
+    if (isSamplerPatch(patch)) {
+      if (!source) throw new Error('sampler patch needs its SamplerSource');
+      const fresh = source !== this.sentSource;
+      this.node.port.postMessage({ type: 'patch', patch, source: fresh ? source : undefined, sourceKey: patch.source.sample_path });
+      this.sentSource = source;
+    } else {
+      this.node.port.postMessage({ type: 'patch', patch });
+    }
   }
 
   /** velocity 0–1; `when` in AudioContext seconds (default: now). */
