@@ -49,3 +49,39 @@ export function buildRefinePrompt(patch: Patch, instruction: string, media: Feed
     OUTPUT_SPEC,
   ].filter(Boolean).join('\n\n');
 }
+
+// ---- Hybrid: a language model prompts Stable Audio for one note, then shapes it with the sampler. ----
+import { SAMPLER_KEYS, SAMPLER_SPECS, type SamplerParams } from './sampler.ts';
+
+const SAMPLER_DOC = [
+  'Playback: the generated recording is pitch-detected and played as a one-shot sampler across the keyboard',
+  '(re-pitched from its recorded note), then shaped by these sampler parameters (all required, numbers, in range):',
+  ...SAMPLER_KEYS.map((k) => `- ${k} (${SAMPLER_SPECS[k].min}–${SAMPLER_SPECS[k].max}): ${SAMPLER_SPECS[k].description}`),
+].join('\n');
+
+export const HYBRID_SYSTEM_PROMPT = [
+  'You are a sound designer. You write text prompts for Stable Audio 3 (a text-to-audio model) and set up a sampler that plays the result.',
+  'Stable Audio must return ONE isolated, sustained note of the instrument (no melody, no repeated notes, no chords, no accompaniment),',
+  'about 8 seconds long, clean and dry, in a comfortable mid register for the instrument. Name a single specific pitch (e.g. "a single sustained A4").',
+  'Describe the timbre precisely (instrument, playing technique, tone colour, room). Avoid words that invite music, rhythm or other instruments.',
+  SAMPLER_DOC,
+  'You answer only with JSON.',
+].join('\n\n');
+
+export function buildHybridGeneratePrompt(brief: string): string {
+  return [
+    `Brief: "${brief.trim()}".`,
+    'Return only JSON: {"name": string (1–3 words), "description": string (one sentence), "stable_prompt": string (≤ 60 words),',
+    ' "sampler": {all sampler parameters}}. No extra text.',
+  ].join('\n');
+}
+
+export function buildHybridRefinePrompt(current: { name: string; description: string; stable_prompt: string; sampler: SamplerParams }, instruction: string): string {
+  return [
+    `CURRENT instrument (the recording is fixed; you can only change the sampler parameters):\n${JSON.stringify(current, null, 2)}`,
+    'Attached: a labeled spectrogram of the CURRENT sampler playing the reference phrase (C4 soft, C4 hard, G4, A4, then a C-major chord held 0.65 s; 5 s, fixed playback gain). Time runs left to right, frequency bottom to top.',
+    `Revision request: "${instruction.trim()}".`,
+    'Change only the sampler parameters needed and preserve what already sounds right.',
+    'Return only JSON: {"name": string, "description": string, "sampler": {all sampler parameters}}. No extra text.',
+  ].join('\n\n');
+}

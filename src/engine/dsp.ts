@@ -113,7 +113,7 @@ class Voice {
 }
 
 /** 2-pole Butterworth low-pass (RBJ biquad), one per channel. */
-class LowPass {
+export class LowPass {
   private b0 = 1; private b1 = 0; private b2 = 0; private a1 = 0; private a2 = 0;
   private x1 = 0; private x2 = 0; private y1 = 0; private y2 = 0;
   set(hz: number, sr: number) {
@@ -144,7 +144,7 @@ class LowPass {
 }
 
 /** 8-line feedback delay network reverb with in-loop damping and stereo decorrelated outputs. */
-class Reverb {
+export class Reverb {
   private static readonly MS = [29.7, 37.1, 41.1, 43.7, 53.3, 59.9, 67.7, 73.1];
   private lines: Float32Array[];
   private pos: Int32Array;
