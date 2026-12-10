@@ -149,3 +149,36 @@ Additive; already implemented in the app and the Edge Functions:
 6. **402 details:** the 402 body includes `error.pool` (`guest|global|presenter`) and `error.budget`.
 7. **`stable-audio` response:** `{ sample, signed_url, expires_in, latency_ms, cost_credits, cost_usd, model, seed, budget, deduplicated }`.
    Credits are shared with `patch`, one per call. With `STABLE_AUDIO_PROVIDER=fixture` it returns an engine-rendered WAV at no cost.
+
+## 6. FINAL MODEL: Astra + Stable Audio sampler (chosen by the user in the blind audition, 2026-12-10)
+
+Generate/Redo: Astra (`gpt-6.2-astra`, `HYBRID_SYSTEM_PROMPT` + `buildHybridGeneratePrompt(brief)`) returns
+`{name, description, stable_prompt, sampler}` → Stable Audio 3 text-to-audio (`stable_prompt`, duration 8, wav; see §5)
+→ WAV stored in private bucket `samples/{user_id}/{sample_id}.wav` → server runs `detectPitch` + `detectNextOnset`
+(src/engine/pitch.ts; `fmin 50, fmax 2500`, next-onset `minGapS 0.3`) → patch v2 below.
+Refine: Astra with `buildHybridRefinePrompt(current, instruction)` + spectrogram PNG of `renderPatch(current, REFERENCE_PHRASE)`
+→ new immutable version with the SAME `source`, new `params`. No Stability call on refine.
+One demo credit per generate/redo/refine (reserve before both calls; release if either fails). cost_usd = Astra token cost + $0.08 per Stability call.
+
+### Patch v2 (`schema_version: 2`, `engine: "soundbench-sampler/1"`)
+```jsonc
+{
+  "schema_version": 2, "engine": "soundbench-sampler/1",
+  "name": "Silver Breath", "description": "…",
+  "source": {
+    "sample_path": "samples/<uid>/<id>.wav",   // private Storage object (client downloads with its session)
+    "stable_prompt": "…", "model": "stable-audio-3", "seed": "123",
+    "root_midi": 81.0,      // fractional, from detectPitch
+    "onset_s": 0.33,        // note start in the file
+    "end_s": null           // usable end (next strike) or null
+  },
+  "params": { "attack_s", "hold_decay_s", "release_s", "tone_hz", "reverb_mix", "reverb_size_s", "gain_db" } // SAMPLER_SPECS
+}
+```
+v1 (`soundbench-fm/1`) patches remain valid and playable (old takes, fixture provider). `Patch = FmPatch | SamplerPatch`.
+
+### Engine API additions (src/engine, owned by main agent)
+- `validatePatch` / `migratePatch` accept both engines; `isSamplerPatch(p)`.
+- `loadSampleSource(patch: SamplerPatch, wav: ArrayBuffer): SamplerSource` (decode + apply source fields).
+- `renderPatch(patch, events, {sampleRate, durationS}, source?)` offline for either engine (source required for sampler).
+- Browser `SynthEngine.setPatch(patch, source?)`: pass the decoded SamplerSource for sampler patches.
