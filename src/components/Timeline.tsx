@@ -9,6 +9,7 @@ type Props = {
   playheadS: number | null;
   minDurationS: number;
   emptyText?: string;
+  compact?: boolean;
 };
 
 export function secondsPerBar(bpm: number, timeSig: string) {
@@ -16,7 +17,7 @@ export function secondsPerBar(bpm: number, timeSig: string) {
   return num * (60 / bpm) * (4 / den);
 }
 
-export function Timeline({ title, audio, bpm, timeSig, playheadS, minDurationS, emptyText }: Props) {
+export function Timeline({ title, audio, bpm, timeSig, playheadS, minDurationS, emptyText, compact }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(800);
@@ -68,7 +69,7 @@ export function Timeline({ title, audio, bpm, timeSig, playheadS, minDurationS, 
     for (let beat = 0; beat < num; beat++) ticks.push({ s: (b + beat / num) * spb, bar: beat === 0 ? b + 1 : null });
 
   return (
-    <section className="timeline">
+    <section className={`timeline ${compact ? 'compact' : ''}`}>
       <h2>{title}</h2>
       <div className="tl-body" ref={wrap}>
         <div className="ruler">

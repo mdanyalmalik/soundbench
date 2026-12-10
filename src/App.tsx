@@ -142,6 +142,7 @@ function Studio({ provider }: { provider: DataProvider }) {
           const takes = s.takes.filter((t) => t.instrument_id === first.id);
           if (takes.length) setSelTake(takes[takes.length - 1].id);
         } else setShowNew(true);
+        if (s.instruments.length) setSaveStatus('saved');
         setReady(true);
       } catch (e) {
         setLoadError(e instanceof Error ? e.message : String(e));
@@ -673,6 +674,7 @@ function Studio({ provider }: { provider: DataProvider }) {
                 bpm={bpm}
                 timeSig={timeSig}
                 playheadS={playheadS}
+                compact={panelOpen}
                 minDurationS={auditioning ? phrase.durationS : (take?.duration_s ?? 0)}
                 emptyText={
                   tstate === 'recording'

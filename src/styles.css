@@ -172,6 +172,8 @@ textarea {
 .tick.bar, .tick.end { height: 28px; }
 .tick em { position: absolute; left: 8px; bottom: 26px; font-style: normal; font-size: 19px; }
 .lane { position: relative; height: 238px; background: var(--wave-bg); margin-top: 12px; }
+.timeline.compact .lane { height: 130px; }
+.timeline.compact h2 { font-size: 26px; margin-bottom: 6px; }
 .lane canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .lane-empty { position: absolute; inset: 0; display: grid; place-items: center; color: #4f6a5f; font-size: 15px; padding: 0 20px; text-align: center; }
 .playhead { position: absolute; top: 28px; bottom: 0; width: 2px; margin-left: -1px; background: #111; pointer-events: none; }
