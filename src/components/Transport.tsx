@@ -35,12 +35,18 @@ export function Transport(p: Props) {
           max={240}
           value={p.bpm}
           onChange={(e) => p.onBpm(Math.max(40, Math.min(240, Number(e.target.value) || 92)))}
+          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
           aria-label="Tempo"
         />
         <span>BPM</span>
       </label>
       <label className="tfield">
-        <select value={p.timeSig} onChange={(e) => p.onTimeSig(e.target.value)} aria-label="Time signature">
+        <select
+          value={p.timeSig}
+          onChange={(e) => {
+            p.onTimeSig(e.target.value);
+            e.currentTarget.blur();
+          }} aria-label="Time signature">
           {TIME_SIGNATURES.map((t) => (
             <option key={t}>{t}</option>
           ))}

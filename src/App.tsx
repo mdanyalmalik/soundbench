@@ -363,6 +363,7 @@ function Studio({ provider }: { provider: DataProvider }) {
   const stop = () => {
     if (tstate === 'recording') return void finishRecording();
     hostRef.current?.stop();
+    hostRef.current?.setPatch(livePatchRef.current);
     stopClock();
     setTstate('idle');
     setPlayheadS(null);

@@ -1,6 +1,7 @@
 // Stability AI Stable Audio client (CONTRACT §5). The ONLY file that knows Stability's API details.
 // Async models (stable-audio-3): submit -> 202 {id} -> poll /v2beta/audio/results/{id}.
 // Sync fallback (stable-audio-2.5): the submit call returns audio bytes directly.
+// The submit POST is never retried (a retry could be charged twice); only the results GET repeats.
 
 export const STABILITY_BASE = 'https://api.stability.ai';
 export const CREDITS_PER_CALL = 8;

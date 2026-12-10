@@ -63,7 +63,13 @@ export function Keyboard({ octave, onOctave, active, midi, onNoteOn, onNoteOff }
         <span className="kb-sep" />
         <label className="octave">
           Octave
-          <select value={octave} onChange={(e) => onOctave(Number(e.target.value))}>
+          <select
+            value={octave}
+            onChange={(e) => {
+              onOctave(Number(e.target.value));
+              e.currentTarget.blur(); // hand computer keys back to the piano
+            }}
+          >
             {Array.from({ length: MAX_OCTAVE - MIN_OCTAVE + 1 }, (_, i) => MIN_OCTAVE + i).map((o) => (
               <option key={o} value={o}>
                 {o}

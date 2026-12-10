@@ -8,7 +8,14 @@ export * from './types';
  * VITE_DATA_MODE=supabase uses the real backend; anything else (default) runs fully local.
  * The Supabase client is loaded lazily so local mode doesn't ship it on the critical path.
  */
-export async function createDataProvider(): Promise<DataProvider> {
+let shared: Promise<DataProvider> | null = null;
+
+/** Memoized: one provider (and one anonymous sign-in) per page, even under StrictMode. */
+export function createDataProvider(): Promise<DataProvider> {
+  return (shared ??= makeProvider());
+}
+
+async function makeProvider(): Promise<DataProvider> {
   const env = import.meta.env;
   if (env.VITE_DATA_MODE === 'supabase') {
     if (!env.VITE_SUPABASE_URL || !env.VITE_SUPABASE_ANON_KEY)

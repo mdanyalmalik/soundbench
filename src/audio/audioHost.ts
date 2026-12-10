@@ -153,7 +153,8 @@ export class AudioHost {
     if (this.schedTimer !== null) {
       window.clearInterval(this.schedTimer);
       this.schedTimer = null;
-      this.engine.allNotesOff();
+      // panic() also drops note events already queued with a future `when` by the lookahead.
+      this.engine.panic();
     }
   }
 }

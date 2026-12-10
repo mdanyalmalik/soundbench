@@ -70,6 +70,8 @@ supabase functions deploy stable-audio
 
 Then in the dashboard, go to **Authentication → Sign In / Providers** and turn on
 **Allow anonymous sign-ins**. `config.toml` already enables them for local `supabase start`.
+Hosted projects limit anonymous sign-ins per IP per hour. If a demo room shares one network,
+raise the limit under **Authentication → Rate Limits**.
 
 Frontend env (`.env.local`, or Vercel project env):
 
@@ -80,8 +82,8 @@ VITE_SUPABASE_ANON_KEY=<anon public key>
 ```
 
 The Edge Functions import the pure engine modules from `src/engine/*.ts` and `src/shared/*.ts`
-by relative path, so deploy from the repo root. If your CLI version can't bundle files outside
-`supabase/`, deploy with `supabase functions deploy patch --use-api`.
+by relative path, so deploy from the repo root. This path has not been tested yet: if your CLI version
+can't bundle files outside `supabase/`, try `supabase functions deploy patch --use-api`.
 
 ### Budgets and presenter credits
 - Limits are stored in `public.budget_config`. The defaults are 3 per guest, 150 global and 10 for the presenter. To change them:

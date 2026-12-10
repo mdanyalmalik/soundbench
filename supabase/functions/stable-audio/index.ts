@@ -156,7 +156,9 @@ Deno.serve(async (req) => {
     if (uploaded) await admin.storage.from('samples').remove([uploaded]);
     await release(admin, r.ledger_id, `stable-audio: ${message}`);
     console.error(`[stable-audio] ${action} failed:`, message);
-    return fail(502, 'provider_error', message, {
+    // Stability 402 = the Stability account is out of credits (distinct from our demo budget).
+    const outOfCredits = e instanceof StabilityError && e.status === 402;
+    return fail(502, outOfCredits ? 'provider_out_of_credits' : 'provider_error', message, {
       provider: useFixture ? 'fixture' : 'stability',
       status: e instanceof StabilityError ? e.status : undefined,
     });
