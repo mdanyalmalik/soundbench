@@ -24,3 +24,5 @@ audition/out/
 # TypeScript build info
 *.tsbuildinfo
 supabase/.temp/
+.vercel
+.env*

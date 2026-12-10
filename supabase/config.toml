@@ -12,8 +12,8 @@ major_version = 17
 
 [auth]
 enabled = true
-site_url = "http://localhost:5173"
-additional_redirect_urls = ["http://localhost:5173"]
+site_url = "https://soundbench-nine.vercel.app"
+additional_redirect_urls = ["https://soundbench-nine.vercel.app", "http://localhost:5173"]
 # Guests use anonymous sign-in. Also enable it in the hosted dashboard:
 # Authentication -> Sign In / Providers -> "Allow anonymous sign-ins".
 enable_anonymous_sign_ins = true
