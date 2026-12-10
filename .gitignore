@@ -20,3 +20,6 @@ __pycache__/
 
 # Audition scratch output
 audition/out/
+
+# TypeScript build info
+*.tsbuildinfo
