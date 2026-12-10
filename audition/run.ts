@@ -10,7 +10,7 @@ import { CALLERS, loadEnv, parseJson, type Media, type ModelResult, type Provide
 import { patchFromModel, changedParams, type Patch } from '../src/engine/patch.ts';
 import { REFERENCE_PHRASE, REFERENCE_PHRASE_DURATION_S } from '../src/engine/phrase.ts';
 import { renderOfflineWithStats, encodeWav, decodeWav } from '../src/engine/offline.ts';
-import { detectPitch } from '../src/engine/pitch.ts';
+import { detectPitch, detectNextOnset, toMono } from '../src/engine/pitch.ts';
 import { renderSampler } from '../src/engine/sampler.ts';
 import { renderSpectrogramPng } from '../src/engine/spectrogram.ts';
 import { SYSTEM_PROMPT, buildGeneratePrompt, buildRefinePrompt } from '../src/engine/prompts.ts';
@@ -122,8 +122,12 @@ function stableRenders() {
     const { channels, sampleRate } = decodeWav(new Uint8Array(readFileSync(f)).buffer);
     const pitch = detectPitch(channels, sampleRate);
     if (!pitch) throw new Error(`no stable pitch in ${f}`);
+    // Stable Audio returned several strikes despite the "one isolated note" prompt: use only the first strike.
+    const next = detectNextOnset(toMono(channels), sampleRate, pitch.onset);
+    const end = next > 0 ? next : undefined;
+    console.log(`[stable] ${f}: first strike ${(pitch.onset / sampleRate).toFixed(3)}–${end ? (end / sampleRate).toFixed(3) : 'end'} s`);
     console.log(`[stable] ${f}: root ${pitch.root} (${pitch.hz.toFixed(1)} Hz, ${pitch.cents >= 0 ? '+' : ''}${pitch.cents} c, confidence ${pitch.confidence.toFixed(2)})`);
-    return renderSampler({ channels, sampleRate, rootMidi: pitch.midi, onset: pitch.onset }, REFERENCE_PHRASE, { sampleRate: SR, durationS: REFERENCE_PHRASE_DURATION_S, gain: 0.28 });
+    return renderSampler({ channels, sampleRate, rootMidi: pitch.midi, onset: pitch.onset, end }, REFERENCE_PHRASE, { sampleRate: SR, durationS: REFERENCE_PHRASE_DURATION_S, gain: 0.28 });
   };
   return { before: play(files.before), after: play(files.after) };
 }

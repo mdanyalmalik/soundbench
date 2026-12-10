@@ -9,6 +9,8 @@ export interface SamplerSource {
   rootMidi: number;
   /** sample index where the note starts (leading silence is skipped) */
   onset: number;
+  /** optional sample index where the note's usable region ends (e.g. the next strike); a 20 ms fade precedes it */
+  end?: number;
 }
 
 export interface SamplerOptions {
@@ -27,7 +29,8 @@ export function renderSampler(src: SamplerSource, events: MidiEvent[], opts: Sam
   const release = opts.releaseS ?? 0.8;
   const gain = opts.gain ?? 1;
   const ins = src.channels.length === 1 ? [src.channels[0], src.channels[0]] : src.channels.slice(0, 2);
-  const len = ins[0].length;
+  const len = src.end != null && src.end > src.onset ? Math.min(src.end, ins[0].length) : ins[0].length;
+  const tailFade = Math.round(0.02 * src.sampleRate);
   const out = [new Float32Array(n), new Float32Array(n)];
   const preroll = Math.round(0.002 * src.sampleRate);
   const start0 = Math.max(0, src.onset - preroll);
@@ -46,7 +49,8 @@ export function renderSampler(src: SamplerSource, events: MidiEvent[], opts: Sam
       if (k + 2 >= len) break;
       if (pos0 + i >= offAt) { rel *= kr; if (rel < 1e-5) break; }
       const f = p - k;
-      const env = on.velocity * rel * (i < fade ? i / fade : 1) * gain;
+      const tail = src.end != null ? Math.min(1, (len - p) / tailFade) : 1;
+      const env = on.velocity * rel * (i < fade ? i / fade : 1) * tail * gain;
       for (let c = 0; c < 2; c++) {
         const x = ins[c];
         const xm = k > 0 ? x[k - 1] : x[k], x0 = x[k], x1 = x[k + 1], x2 = x[k + 2];

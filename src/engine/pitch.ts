@@ -106,3 +106,24 @@ export function detectPitch(channels: Float32Array[], sr: number, opts: { fmin?:
     onset,
   };
 }
+
+/** Next new strike after `from`: high-passed (2nd difference) 10 ms RMS jumping ≥ 6 dB above the preceding 30 ms.
+ * High-passing exposes hammer transients even when they land on top of a ringing earlier note. Returns -1 if none. */
+export function detectNextOnset(input: Float32Array, sr: number, from: number, minGapS = 0.08): number {
+  const x = new Float32Array(input.length);
+  for (let i = 2; i < input.length; i++) x[i] = input[i] - 2 * input[i - 1] + input[i - 2];
+  const w = Math.max(1, Math.round(0.01 * sr));
+  const rms = (s: number) => {
+    let sum = 0;
+    for (let i = s; i < s + w && i < x.length; i++) sum += x[i] * x[i];
+    return Math.sqrt(sum / w);
+  };
+  let peak = 0;
+  for (let s = from; s < Math.min(x.length, from + Math.round(0.05 * sr)); s += w) peak = Math.max(peak, rms(s));
+  for (let s = from + Math.round(minGapS * sr); s + 4 * w < x.length; s += w) {
+    const prev = Math.max(rms(s - 3 * w), rms(s - 2 * w), rms(s - w));
+    const cur = rms(s);
+    if (cur > 2 * prev && cur > 0.05 * peak) return Math.max(from, s - Math.round(0.003 * sr));
+  }
+  return -1;
+}
