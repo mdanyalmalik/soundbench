@@ -1,4 +1,4 @@
-import { clampPatch, validatePatch } from '../audio/engineAdapter';
+import { clampPatch, validatePatch } from '../engine/patch.ts';
 import { FIXTURE_MODEL, fixtureGenerate, fixtureRefine } from '../shared/fixturePatch';
 import { BudgetLedger, type BudgetLimits, type LedgerState } from './budget';
 import type { KVStore } from './kv';

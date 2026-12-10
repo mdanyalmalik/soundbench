@@ -25,7 +25,14 @@ export class SupabaseDataProvider implements DataProvider {
     this.sb = createClient(url, anonKey, { auth: { persistSession: true, autoRefreshToken: true } });
   }
 
-  async init() {
+  private initP: Promise<void> | null = null;
+
+  /** Idempotent: concurrent callers share one anonymous sign-in. */
+  init() {
+    return (this.initP ??= this.signIn());
+  }
+
+  private async signIn() {
     const { data } = await this.sb.auth.getSession();
     let user = data.session?.user;
     if (!user) {

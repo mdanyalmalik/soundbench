@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validatePatch } from '../audio/engineAdapter';
+import { validatePatch } from '../engine/patch.ts';
 import { MemoryKV } from './kv';
 import { LocalDataProvider } from './localProvider';
 import { PatchApiError } from './types';

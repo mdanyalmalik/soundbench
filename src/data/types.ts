@@ -1,4 +1,5 @@
-import type { MidiEvent, Patch } from '../audio/engineAdapter';
+import type { Patch } from '../engine/patch.ts';
+import type { MidiEvent } from '../engine/phrase.ts';
 
 export type PatchAction = 'generate' | 'redo' | 'refine';
 export type VersionStatus = 'candidate' | 'kept' | 'discarded';
