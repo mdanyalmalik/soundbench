@@ -73,6 +73,7 @@ export type PatchErrorCode =
   | 'budget_exhausted'
   | 'in_flight'
   | 'provider_error'
+  | 'presenter_denied'
   | 'network';
 
 export class PatchApiError extends Error {

@@ -207,3 +207,42 @@ describe('RLS + immutability', () => {
     expect(seen.n).toBe(0);
   });
 });
+
+describe('stable-audio samples', () => {
+  const C = '00000000-0000-4000-8000-00000000000c';
+  const finalizeSample = (ledger: string, id: string, parent: string | null) =>
+    db.query<{ r: { sample: { id: string; parent_sample_id: string | null; cost_usd: string } } }>(
+      `select public.finalize_sample($1, $2, $3, 'glassy note', 8, 42, $4, $5, 'audio/wav', 1000, 'stability', 'stable-audio-3', 900, 8, 0.08) as r`,
+      [ledger, id, parent, parent ? 0.5 : null, `${C}/${id}.wav`],
+    ).then((x) => x.rows[0].r);
+
+  it('shares the credit cap with patch generation, dedups, and is immutable/owner-only', async () => {
+    await db.exec(`insert into auth.users values ('${C}')`);
+    const r1 = await reserve(C, 'key-sa-000001', 'h', false, 'text_to_audio');
+    expect(r1.status).toBe('reserved');
+    const s1 = await finalizeSample(r1.ledger_id!, '10000000-0000-4000-8000-000000000001', null);
+    expect(s1.sample.parent_sample_id).toBeNull();
+    expect((await reserve(C, 'key-sa-000001', 'h', false, 'text_to_audio')).status).toBe('duplicate');
+
+    const r2 = await reserve(C, 'key-sa-000002', 'h', false, 'audio_to_audio');
+    const s2 = await finalizeSample(r2.ledger_id!, '10000000-0000-4000-8000-000000000002', s1.sample.id);
+    expect(s2.sample.parent_sample_id).toBe(s1.sample.id);
+
+    const r3 = await reserve(C, 'key-gen-c00001'); // a patch generation uses the 3rd credit
+    await finalizeGenerate(r3.ledger_id!);
+    expect(await reserve(C, 'key-sa-000003', 'h', false, 'text_to_audio')).toMatchObject({ status: 'exhausted', pool: 'guest' });
+
+    await expect(db.query(`update public.samples set storage_path = 'x' where id = $1`, [s1.sample.id])).rejects.toThrow(/immutable/);
+    expect((await asUser(C, () => one<{ n: number }>(`select count(*)::int as n from public.samples`))).n).toBe(2);
+    expect((await asUser(A, () => one<{ n: number }>(`select count(*)::int as n from public.samples`))).n).toBe(0);
+    await expect(asUser(C, () => db.query(`select public.finalize_sample(gen_random_uuid(), gen_random_uuid(), null, 'p', 1, 1, null, 'x', 'a', 1, 'p', 'm', 1, 1, 1)`))).rejects.toThrow(/permission denied/);
+  });
+
+  it('a refused provider call releases the reservation', async () => {
+    const D = '00000000-0000-4000-8000-00000000000d';
+    await db.exec(`insert into auth.users values ('${D}')`);
+    const r = await reserve(D, 'key-sa-fail01', 'h', false, 'text_to_audio');
+    const b = await one<{ b: Record<string, number> }>(`select public.release_generation($1, 'stability 402') as b`, [r.ledger_id]);
+    expect(b.b.guest_remaining).toBe(3);
+  });
+});

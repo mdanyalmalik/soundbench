@@ -9,8 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
-    "sync:shared": "node scripts/sync-shared.mjs",
-    "check:function": "deno check supabase/functions/patch/index.ts"
+    "check:function": "deno check supabase/functions/patch/index.ts supabase/functions/stable-audio/index.ts",
+    "test:function": "deno test --allow-env supabase/functions/"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.0",

@@ -30,3 +30,8 @@ file_size_limit = "100MiB"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/patch/index.ts"
+
+[functions.stable-audio]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/stable-audio/index.ts"

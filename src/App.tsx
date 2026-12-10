@@ -55,14 +55,12 @@ function downloadBlob(blob: Blob, filename: string) {
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'take';
 
 export default function App() {
-  const provider = useMemo<DataProvider | Error>(() => {
-    try {
-      return createDataProvider();
-    } catch (e) {
-      return e as Error;
-    }
+  const [provider, setProvider] = useState<DataProvider | Error | null>(null);
+  useEffect(() => {
+    createDataProvider().then(setProvider, (e: Error) => setProvider(e));
   }, []);
   if (provider instanceof Error) return <div className="fatal">{provider.message}</div>;
+  if (!provider) return null;
   return <Studio provider={provider} />;
 }
 
