@@ -63,11 +63,16 @@ export function Sidebar(p: Props) {
         })}
       </nav>
       <footer className="side-foot">
-        <span>Demo credits</span>
-        <span className="credits">{p.budget ? `${p.budget.guest_remaining} / ${p.budget.guest_limit}` : '–'}</span>
-        <button className="link" onClick={p.onPresenter} title="Presenter credits">
-          {p.presenterActive ? `Presenter · ${p.budget?.presenter_remaining ?? '–'}` : 'Presenter'}
-        </button>
+        {/* Limits ≥ 1M mean "unlimited" in production: hide the counter and presenter controls. */}
+        {!(p.budget && p.budget.guest_limit >= 1_000_000) && (
+          <>
+            <span>Demo credits</span>
+            <span className="credits">{p.budget ? `${p.budget.guest_remaining} / ${p.budget.guest_limit}` : '–'}</span>
+            <button className="link" onClick={p.onPresenter} title="Presenter credits">
+              {p.presenterActive ? `Presenter · ${p.budget?.presenter_remaining ?? '–'}` : 'Presenter'}
+            </button>
+          </>
+        )}
         {p.mode === 'local' && <span className="mode-chip" title="Local mode: data in this browser, fixture patches">local</span>}
       </footer>
     </aside>
