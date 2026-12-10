@@ -1,0 +1,22 @@
+# Handoff materials (private, never commit)
+soundbench-handoff.zip
+handoff/
+
+# Secrets / env
+.env
+.env.*
+!.env.example
+*.local
+supabase/.env
+supabase/functions/.env
+.vercel/
+
+# Build / deps
+node_modules/
+dist/
+.DS_Store
+*.log
+__pycache__/
+
+# Audition scratch output
+audition/out/
