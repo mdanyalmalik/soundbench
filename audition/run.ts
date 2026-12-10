@@ -20,12 +20,20 @@ const OUT = 'audition/out';
 mkdirSync(OUT, { recursive: true });
 const RESULTS = join(OUT, 'results.jsonl');
 const SR = 48000;
-const BRIEF = 'glassy electric piano';
-const INSTRUCTION = 'keep the strike, shorten the ringing';
+/** Prompt sets: same letters (blind mapping) across sets so entries can be compared across prompts. */
+export const SETS: Record<string, { brief: string; instruction: string }> = {
+  '1': { brief: 'glassy electric piano', instruction: 'keep the strike, shorten the ringing' },
+  '2': { brief: 'warm felt piano for late-night lo-fi', instruction: 'brighter and more present, less muffled' },
+  '3': { brief: 'shimmering bell-like mallet keys', instruction: 'softer attack, longer sustain' },
+};
+const SET = process.env.SET ?? '1';
+if (!SETS[SET]) throw new Error(`unknown SET ${SET}`);
+const { brief: BRIEF, instruction: INSTRUCTION } = SETS[SET];
+const SET_DIR = join(OUT, 'sets', SET);
 /** feedback media per model, per the brief */
 const FEEDBACK: Record<ProviderName, 'audio' | 'spectrogram'> = { gemini: 'audio', astra: 'spectrogram', qwen: 'audio' };
 
-const log = (rec: Record<string, unknown>) => appendFileSync(RESULTS, JSON.stringify({ at: new Date().toISOString(), ...rec }) + '\n');
+const log = (rec: Record<string, unknown>) => appendFileSync(RESULTS, JSON.stringify({ at: new Date().toISOString(), ...(rec.experiment === 'piano' ? { set: SET, brief: BRIEF, instruction: INSTRUCTION } : {}), ...rec }) + '\n');
 
 function render(patch: Patch) {
   return renderOfflineWithStats(patch, REFERENCE_PHRASE, { sampleRate: SR, durationS: REFERENCE_PHRASE_DURATION_S, safetyClip: false });
@@ -75,7 +83,7 @@ function strip(res?: ModelResult) {
 
 async function piano(providers: ProviderName[]) {
   for (const p of providers) {
-    const dir = join(OUT, 'piano', p);
+    const dir = join(SET_DIR, 'piano', p);
     mkdirSync(dir, { recursive: true });
     // 1. generate
     const g = await call(p, SYSTEM_PROMPT, buildGeneratePrompt(BRIEF));
@@ -115,7 +123,7 @@ function loudnessDb(ch: Float32Array[]) {
 
 /** Stable Audio entry: pitch-detect each returned note and play the reference phrase through the sampler. */
 function stableRenders() {
-  const dir = join(OUT, 'stable');
+  const dir = join(SET_DIR, 'stable');
   const files = { before: join(dir, 'original.wav'), after: join(dir, 'refined.wav') };
   if (!existsSync(files.before) || !existsSync(files.after)) return null;
   const play = (f: string) => {
@@ -133,17 +141,17 @@ function stableRenders() {
 }
 
 function blind() {
-  const providers = (['gemini', 'astra', 'qwen'] as ProviderName[]).filter((p) => existsSync(join(OUT, 'piano', p, 'v2.json')));
+  const providers = (['gemini', 'astra', 'qwen'] as ProviderName[]).filter((p) => existsSync(join(SET_DIR, 'piano', p, 'v2.json')));
   if (!providers.length) throw new Error('no complete piano runs');
   const renders: { p: string; before: Float32Array[]; after: Float32Array[]; lufs: number }[] = providers.map((p) => {
-    const v1 = JSON.parse(readFileSync(join(OUT, 'piano', p, 'v1.json'), 'utf8')) as Patch;
-    const v2 = JSON.parse(readFileSync(join(OUT, 'piano', p, 'v2.json'), 'utf8')) as Patch;
+    const v1 = JSON.parse(readFileSync(join(SET_DIR, 'piano', p, 'v1.json'), 'utf8')) as Patch;
+    const v2 = JSON.parse(readFileSync(join(SET_DIR, 'piano', p, 'v2.json'), 'utf8')) as Patch;
     const before = render(v1).channels, after = render(v2).channels;
     return { p, before, after, lufs: loudnessDb(before) };
   });
-  const st = stableRenders();
+  // Stable Audio (was D) was eliminated by the listener after set 1; include it only on request.
+  const st = process.env.INCLUDE_STABLE ? stableRenders() : null;
   if (st) renders.push({ p: 'stable-audio', ...st, lufs: loudnessDb(st.before) });
-  else if (process.env.REQUIRE_STABLE) throw new Error('stable audio samples missing');
   // One scalar per model, from its BEFORE take, applied identically to BEFORE and AFTER
   // (so "shorter ringing" isn't masked by re-normalization). Common target, lowered if any peak would exceed -1 dBFS.
   let target = -20;
@@ -155,21 +163,32 @@ function blind() {
   };
   const worst = Math.max(...renders.map((r) => peakAt(r, target)));
   if (worst > 0.89) target += 20 * Math.log10(0.89 / worst);
-  // random blind labels
-  const labels = ['A', 'B', 'C', 'D'].slice(0, renders.length);
-  for (let i = labels.length - 1; i > 0; i--) { const j = randomInt(i + 1); [labels[i], labels[j]] = [labels[j], labels[i]]; }
-  const dir = join(OUT, 'blind');
+  // Blind labels: one random mapping for all sets (kept in blind-key.json), so a letter is the same entry in every set.
+  const keyFile = join(OUT, 'blind-key.json');
+  const prior = existsSync(keyFile) ? JSON.parse(readFileSync(keyFile, 'utf8')) as Record<string, { provider?: string }> : null;
+  let labels: string[];
+  if (prior) {
+    const byProvider = Object.fromEntries(Object.entries(prior).filter(([, v]) => typeof v === 'object' && v.provider).map(([l, v]) => [v.provider!, l]));
+    labels = renders.map((r) => { const l = byProvider[r.p]; if (!l) throw new Error(`no letter for ${r.p}`); return l; });
+  } else {
+    labels = ['A', 'B', 'C', 'D'].slice(0, renders.length);
+    for (let i = labels.length - 1; i > 0; i--) { const j = randomInt(i + 1); [labels[i], labels[j]] = [labels[j], labels[i]]; }
+  }
+  const dir = join(SET_DIR, 'blind');
   mkdirSync(dir, { recursive: true });
-  const key: Record<string, unknown> = { target_dbfs: +target.toFixed(2) };
+  const key: Record<string, unknown> = prior ?? {};
+  const setKey: Record<string, unknown> = { target_dbfs: +target.toFixed(2) };
   renders.forEach((r, i) => {
     const g = Math.pow(10, (target - r.lufs) / 20);
     const scale = (ch: Float32Array[]) => ch.map((c) => c.map((x) => x * g));
     writeFileSync(join(dir, `${labels[i]}-before.wav`), Buffer.from(encodeWav(scale(r.before), SR)));
     writeFileSync(join(dir, `${labels[i]}-after.wav`), Buffer.from(encodeWav(scale(r.after), SR)));
-    key[labels[i]] = { provider: r.p, gain_db: +(20 * Math.log10(g)).toFixed(2), peak: +peakAt(r, target).toFixed(3), before_dbfs: +r.lufs.toFixed(2) };
+    key[labels[i]] = { provider: r.p };
+    setKey[labels[i]] = { provider: r.p, gain_db: +(20 * Math.log10(g)).toFixed(2), peak: +peakAt(r, target).toFixed(3), before_dbfs: +r.lufs.toFixed(2) };
   });
-  writeFileSync(join(OUT, 'blind-key.json'), JSON.stringify(key, null, 2));
-  console.log(`wrote ${labels.length * 2} blind WAVs to ${dir} (target ${target.toFixed(1)} dBFS); key in ${OUT}/blind-key.json`);
+  writeFileSync(keyFile, JSON.stringify(key, null, 2));
+  writeFileSync(join(SET_DIR, 'levels.json'), JSON.stringify(setKey, null, 2));
+  console.log(`wrote ${labels.length * 2} blind WAVs to ${dir} (target ${target.toFixed(1)} dBFS); set ${SET}`);
 }
 
 const [, , cmd, a, b] = process.argv;

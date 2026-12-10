@@ -14,7 +14,7 @@ const PROMPT = 'One isolated glassy electric-piano note, warm body, dry, no chor
 const REFINE = 'Keep the glassy strike, shorten the ringing.';
 const STRENGTH = 0.5;
 const CREDITS_PER_CALL = 8; // docs.stability.ai/pricing, 1 credit = $0.01
-const OUT = 'audition/out/stable';
+const OUT = `audition/out/sets/${process.env.SET ?? '1'}/stable`;
 mkdirSync(OUT, { recursive: true });
 const auth = { authorization: `Bearer ${KEY}` };
 
