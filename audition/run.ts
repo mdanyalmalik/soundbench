@@ -9,7 +9,9 @@ import { randomInt } from 'node:crypto';
 import { CALLERS, loadEnv, parseJson, type Media, type ModelResult, type ProviderName } from './models.ts';
 import { patchFromModel, changedParams, type Patch } from '../src/engine/patch.ts';
 import { REFERENCE_PHRASE, REFERENCE_PHRASE_DURATION_S } from '../src/engine/phrase.ts';
-import { renderOfflineWithStats, encodeWav } from '../src/engine/offline.ts';
+import { renderOfflineWithStats, encodeWav, decodeWav } from '../src/engine/offline.ts';
+import { detectPitch } from '../src/engine/pitch.ts';
+import { renderSampler } from '../src/engine/sampler.ts';
 import { renderSpectrogramPng } from '../src/engine/spectrogram.ts';
 import { SYSTEM_PROMPT, buildGeneratePrompt, buildRefinePrompt } from '../src/engine/prompts.ts';
 
@@ -111,15 +113,33 @@ function loudnessDb(ch: Float32Array[]) {
   return 10 * Math.log10(mean);
 }
 
+/** Stable Audio entry: pitch-detect each returned note and play the reference phrase through the sampler. */
+function stableRenders() {
+  const dir = join(OUT, 'stable');
+  const files = { before: join(dir, 'original.wav'), after: join(dir, 'refined.wav') };
+  if (!existsSync(files.before) || !existsSync(files.after)) return null;
+  const play = (f: string) => {
+    const { channels, sampleRate } = decodeWav(new Uint8Array(readFileSync(f)).buffer);
+    const pitch = detectPitch(channels, sampleRate);
+    if (!pitch) throw new Error(`no stable pitch in ${f}`);
+    console.log(`[stable] ${f}: root ${pitch.root} (${pitch.hz.toFixed(1)} Hz, ${pitch.cents >= 0 ? '+' : ''}${pitch.cents} c, confidence ${pitch.confidence.toFixed(2)})`);
+    return renderSampler({ channels, sampleRate, rootMidi: pitch.midi, onset: pitch.onset }, REFERENCE_PHRASE, { sampleRate: SR, durationS: REFERENCE_PHRASE_DURATION_S, gain: 0.28 });
+  };
+  return { before: play(files.before), after: play(files.after) };
+}
+
 function blind() {
   const providers = (['gemini', 'astra', 'qwen'] as ProviderName[]).filter((p) => existsSync(join(OUT, 'piano', p, 'v2.json')));
   if (!providers.length) throw new Error('no complete piano runs');
-  const renders = providers.map((p) => {
+  const renders: { p: string; before: Float32Array[]; after: Float32Array[]; lufs: number }[] = providers.map((p) => {
     const v1 = JSON.parse(readFileSync(join(OUT, 'piano', p, 'v1.json'), 'utf8')) as Patch;
     const v2 = JSON.parse(readFileSync(join(OUT, 'piano', p, 'v2.json'), 'utf8')) as Patch;
     const before = render(v1).channels, after = render(v2).channels;
     return { p, before, after, lufs: loudnessDb(before) };
   });
+  const st = stableRenders();
+  if (st) renders.push({ p: 'stable-audio', ...st, lufs: loudnessDb(st.before) });
+  else if (process.env.REQUIRE_STABLE) throw new Error('stable audio samples missing');
   // One scalar per model, from its BEFORE take, applied identically to BEFORE and AFTER
   // (so "shorter ringing" isn't masked by re-normalization). Common target, lowered if any peak would exceed -1 dBFS.
   let target = -20;
@@ -132,7 +152,7 @@ function blind() {
   const worst = Math.max(...renders.map((r) => peakAt(r, target)));
   if (worst > 0.89) target += 20 * Math.log10(0.89 / worst);
   // random blind labels
-  const labels = ['A', 'B', 'C'].slice(0, renders.length);
+  const labels = ['A', 'B', 'C', 'D'].slice(0, renders.length);
   for (let i = labels.length - 1; i > 0; i--) { const j = randomInt(i + 1); [labels[i], labels[j]] = [labels[j], labels[i]]; }
   const dir = join(OUT, 'blind');
   mkdirSync(dir, { recursive: true });
