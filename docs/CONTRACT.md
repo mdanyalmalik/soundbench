@@ -96,3 +96,15 @@ A take = timestamped MIDI events (`MidiEvent[]`, t relative to take start) + ver
 post-effects WAV in private Storage bucket `takes/{user_id}/{take_id}.wav`. Replaying a take
 re-renders MIDI through that take's patch version. Export WAV = the recorded post-effects audio
 (or `renderOffline` of the MIDI for a clean bounce). Playback/export never consume budget.
+
+## 4. Model feedback media (refine)
+
+Refine sends the model the current patch **plus a render of it**, produced server-side in the
+Edge Function from pure engine code (no client upload):
+- `renderOffline(patch, REFERENCE_PHRASE, { sampleRate: 24000, durationS: 5 })` → `encodeWav` → audio part
+  (Gemini: inline audio/wav; Qwen: input_audio wav base64).
+- Astra: `renderSpectrogramPng(channels, sampleRate, { label })` → labeled PNG (time axis s, freq axis kHz) → image part.
+- `REFERENCE_PHRASE: MidiEvent[]` is exported from `src/engine/phrase.ts` (same phrase used in the audition).
+- Prompt builders live in `src/engine/prompts.ts` (`buildGeneratePrompt(brief)`, `buildRefinePrompt(patch, instruction)`),
+  shared by the Edge Function and the audition harness so the app uses exactly what was auditioned.
+All of these modules are pure TS (no DOM, no Node APIs) so Deno can import them.
