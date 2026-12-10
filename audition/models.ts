@@ -33,8 +33,8 @@ const b64 = (u: Uint8Array) => Buffer.from(u).toString('base64');
 
 /** USD per 1M tokens. Filled from provider pricing pages; null = unknown (reported as such). */
 export const PRICES: Record<string, { in: number; out: number; source: string } | null> = {
-  'gemini-3.8-flash': null,
-  'gpt-6.2-astra': null,
+  'gemini-3.8-flash': { in: 0.75, out: 3.75, source: 'intro rate until 2026-12-31 (rises to $1.50/$7.50 on 2027-01-01); third-party aggregators, unverified against Google' },
+  'gpt-6.2-astra': { in: 8, out: 40, source: 'standard tier; third-party aggregators, unverified against OpenAI' },
   'Qwen/Qwen2.5-Omni-3B': { in: 0, out: 0, source: 'open weights, run locally on Apple M4 (electricity only)' },
 };
 
