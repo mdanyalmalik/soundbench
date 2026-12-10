@@ -70,23 +70,39 @@ export function encodeWav(channels: Float32Array[], sampleRate: number): ArrayBu
   return buf;
 }
 
-/** Decode a 16-bit PCM WAV produced by encodeWav (or any 16-bit PCM WAV). */
+/** Decode a PCM (16/24/32-bit int) or IEEE-float (32/64-bit) WAV, incl. WAVE_FORMAT_EXTENSIBLE. */
 export function decodeWav(buf: ArrayBuffer): { sampleRate: number; channels: Float32Array[] } {
   const dv = new DataView(buf);
+  const tag = (o: number) => String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3));
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('not a RIFF/WAVE file');
   let o = 12;
-  let nch = 1, sr = 44100, bits = 16;
+  let nch = 1, sr = 44100, bits = 16, fmt = 1;
   while (o + 8 <= dv.byteLength) {
-    const id = String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3));
-    const size = dv.getUint32(o + 4, true);
+    const id = tag(o);
+    let size = dv.getUint32(o + 4, true);
     if (id === 'fmt ') {
+      fmt = dv.getUint16(o + 8, true);
       nch = dv.getUint16(o + 10, true);
       sr = dv.getUint32(o + 12, true);
       bits = dv.getUint16(o + 22, true);
+      if (fmt === 0xfffe && size >= 40) fmt = dv.getUint16(o + 32, true); // sub-format GUID's first 2 bytes
     } else if (id === 'data') {
-      if (bits !== 16) throw new Error('only 16-bit PCM supported');
-      const frames = Math.floor(size / (2 * nch));
+      if (size === 0 || size === 0xffffffff || o + 8 + size > dv.byteLength) size = dv.byteLength - o - 8; // streamed WAVs
+      const bps = bits / 8;
+      const frames = Math.floor(size / (bps * nch));
       const ch = Array.from({ length: nch }, () => new Float32Array(frames));
-      for (let i = 0; i < frames; i++) for (let c = 0; c < nch; c++) ch[c][i] = dv.getInt16(o + 8 + (i * nch + c) * 2, true) / 32768;
+      const base = o + 8;
+      for (let i = 0; i < frames; i++) for (let c = 0; c < nch; c++) {
+        const q = base + (i * nch + c) * bps;
+        let v: number;
+        if (fmt === 3) v = bits === 64 ? dv.getFloat64(q, true) : dv.getFloat32(q, true);
+        else if (bits === 16) v = dv.getInt16(q, true) / 32768;
+        else if (bits === 24) v = ((dv.getUint8(q) | (dv.getUint8(q + 1) << 8) | (dv.getInt8(q + 2) << 16))) / 8388608;
+        else if (bits === 32) v = dv.getInt32(q, true) / 2147483648;
+        else if (bits === 8) v = (dv.getUint8(q) - 128) / 128;
+        else throw new Error(`unsupported WAV: format ${fmt}, ${bits}-bit`);
+        ch[c][i] = v;
+      }
       return { sampleRate: sr, channels: ch };
     }
     o += 8 + size + (size & 1);
