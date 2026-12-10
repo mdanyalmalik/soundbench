@@ -184,6 +184,10 @@ export class LocalDataProvider implements DataProvider {
     });
   }
 
+  async loadSample(_samplePath: string): Promise<ArrayBuffer> {
+    throw new Error('Sampler patches need the Supabase backend');
+  }
+
   async loadTakeAudio(take: Take) {
     return (await this.kv.get<Blob>(`audio:${take.id}`)) ?? null;
   }

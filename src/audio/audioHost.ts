@@ -1,4 +1,4 @@
-import { SynthEngine, type MidiEvent, type Patch } from './engineAdapter';
+import { SynthEngine, isSamplerPatch, type AnyPatch, type MidiEvent, type SamplerSource } from './engineAdapter';
 
 // Recorder tap: an AudioWorklet that copies the engine's post-effects output into Float32
 // chunks while armed. Raw PCM (not MediaRecorder/Opus) so the WAV export is lossless.
@@ -99,8 +99,10 @@ export class AudioHost {
     return this.ctx.currentTime;
   }
 
-  setPatch(p: Patch) {
-    this.engine.setPatch(p);
+  /** Sampler patches without their decoded source are skipped (the previous patch stays) until it loads. */
+  setPatch(p: AnyPatch, source?: SamplerSource) {
+    if (isSamplerPatch(p) && !source) return;
+    this.engine.setPatch(p, source);
   }
 
   /** Arms the tap; returns the AudioContext time that is t=0 for recorded MIDI. */
@@ -124,10 +126,10 @@ export class AudioHost {
    * Plays MIDI events through `patch` with a 25 ms / 150 ms lookahead scheduler.
    * Returns the context time at which t=0 sounds.
    */
-  play(events: MidiEvent[], patch: Patch, onEnd: () => void, durationS?: number): number {
+  play(events: MidiEvent[], patch: AnyPatch, onEnd: () => void, durationS?: number, source?: SamplerSource): number {
     this.stop();
     this.resume();
-    this.engine.setPatch(patch);
+    this.setPatch(patch, source);
     const sorted = [...events].sort((a, b) => a.t - b.t);
     const t0 = this.ctx.currentTime + 0.08;
     const end = durationS ?? (sorted.length ? sorted[sorted.length - 1].t + 1.5 : 0);

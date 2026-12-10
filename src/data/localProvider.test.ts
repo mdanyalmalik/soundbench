@@ -43,7 +43,7 @@ describe('LocalDataProvider', () => {
     });
     expect(r.version).toMatchObject({ version_number: 2, status: 'candidate', parent_version_id: g.version.id });
     expect(r.version.patch.params.release_s).toBeLessThan(g.version.patch.params.release_s);
-    expect(r.version.patch.params.fm_index).toBe(g.version.patch.params.fm_index);
+    expect((r.version.patch.params as Record<string, number>).fm_index).toBe((g.version.patch.params as Record<string, number>).fm_index);
     await p.setVersionStatus(r.version.id, 'kept');
     expect((await p.loadAll()).instruments[0].current_version_id).toBe(r.version.id);
     await expect(p.setVersionStatus(r.version.id, 'discarded')).rejects.toThrow();

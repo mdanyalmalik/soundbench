@@ -7,7 +7,7 @@ import { renderSpectrogramPng } from '../../../src/engine/spectrogram.ts';
 import { SYSTEM_PROMPT, buildGeneratePrompt, buildRefinePrompt } from '../../../src/engine/prompts.ts';
 import { FIXTURE_MODEL, fixtureGenerate, fixtureRefine } from '../../../src/shared/fixturePatch.ts';
 
-export type ProviderName = 'gemini' | 'astra' | 'qwen' | 'fixture';
+export type ProviderName = 'gemini' | 'astra' | 'qwen' | 'fixture' | 'hybrid';
 
 export type ProviderInput =
   | { kind: 'generate'; brief: string; variant: number }
@@ -21,12 +21,31 @@ export type ProviderOutput = {
   tokensOut?: number;
 };
 
-export class ProviderError extends Error {}
+export type ProviderErrorCode = 'provider_error' | 'provider_out_of_credits' | 'provider_rate_limited';
+
+export class ProviderError extends Error {
+  constructor(message: string, readonly code: ProviderErrorCode = 'provider_error') {
+    super(message);
+  }
+}
+
+/** Astra (gpt-6.2-astra) token prices, USD per 1M tokens. */
+export const ASTRA_USD_PER_M = { in: 8, out: 40 };
+export const astraUsd = (tokensIn = 0, tokensOut = 0) => (tokensIn * ASTRA_USD_PER_M.in + tokensOut * ASTRA_USD_PER_M.out) / 1e6;
+
+/** Maps a provider HTTP failure to a typed error (quota/billing exhaustion vs rate limit). */
+export function httpError(status: number, text: string): ProviderError {
+  if (status === 429 && /insufficient_quota|billing_hard_limit/i.test(text))
+    return new ProviderError('Model API spend limit reached', 'provider_out_of_credits');
+  if (status === 402) return new ProviderError('Model API spend limit reached', 'provider_out_of_credits');
+  if (status === 429) return new ProviderError('Model API is rate limited, try again shortly', 'provider_rate_limited');
+  return new ProviderError(`HTTP ${status}: ${text.slice(0, 300)}`);
+}
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const FEEDBACK_SR = 24000;
 
-function b64(bytes: Uint8Array): string {
+export function b64(bytes: Uint8Array): string {
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
@@ -59,10 +78,10 @@ function stripForGemini(s: unknown): unknown {
   return s;
 }
 
-async function postJson(url: string, headers: Record<string, string>, body: unknown, signal: AbortSignal) {
-  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal });
+async function postJson(url: string, headers: Record<string, string>, body: unknown, signal?: AbortSignal, fetchImpl: typeof fetch = fetch) {
+  const res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal });
   const text = await res.text();
-  if (!res.ok) throw new ProviderError(`HTTP ${res.status}: ${text.slice(0, 300)}`);
+  if (!res.ok) throw httpError(res.status, text);
   return JSON.parse(text);
 }
 
@@ -132,6 +151,43 @@ async function astra(input: ProviderInput, signal: AbortSignal): Promise<Provide
   return { draft: parseJsonText(text), provider: 'astra', model, tokensIn: json.usage?.input_tokens, tokensOut: json.usage?.output_tokens };
 }
 
+function responsesText(json: { output?: unknown[]; status?: string }): string {
+  return ((json.output ?? []) as { type: string; content?: { type: string; text?: string }[] }[])
+    .filter((o) => o.type === 'message')
+    .flatMap((o) => o.content ?? [])
+    .filter((c) => c.type === 'output_text')
+    .map((c) => c.text ?? '')
+    .join('');
+}
+
+/** Astra via the OpenAI Responses API in json_object mode (hybrid provider). */
+export async function callOpenAiJson(instructions: string, content: unknown[], temperature?: number, fetchImpl: typeof fetch = fetch) {
+  const key = env('OPENAI_API_KEY');
+  if (!key) throw new ProviderError('OPENAI_API_KEY not set');
+  const model = env('ASTRA_MODEL') || 'gpt-6.2-astra';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), Number(env('PROVIDER_TIMEOUT_MS')) || 30000);
+  try {
+    const json = await postJson(
+      'https://api.openai.com/v1/responses',
+      { authorization: `Bearer ${key}` },
+      { model, instructions, input: [{ role: 'user', content }], text: { format: { type: 'json_object' } }, ...(temperature != null ? { temperature } : {}) },
+      ctrl.signal,
+      fetchImpl,
+    );
+    const text = responsesText(json);
+    if (!text) throw new ProviderError(`empty Astra response (${json.status ?? 'unknown status'})`);
+    const parsed = parseJsonText(text);
+    if (!parsed || typeof parsed !== 'object') throw new ProviderError('Astra did not return a JSON object');
+    return { json: parsed, model, costUsd: astraUsd(json.usage?.input_tokens, json.usage?.output_tokens) };
+  } catch (e) {
+    if (ctrl.signal.aborted) throw new ProviderError('Astra timed out');
+    throw e instanceof ProviderError ? e : new ProviderError(e instanceof Error ? e.message : String(e));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function qwen(input: ProviderInput, signal: AbortSignal): Promise<ProviderOutput> {
   const base = env('QWEN_BASE_URL').replace(/\/$/, '');
   if (!base) throw new ProviderError('QWEN_BASE_URL not set');
@@ -170,11 +226,12 @@ function fixture(input: ProviderInput): ProviderOutput {
 
 export function selectedProvider(): ProviderName {
   const p = (env('PATCH_PROVIDER') || 'fixture').toLowerCase();
-  return (['gemini', 'astra', 'qwen', 'fixture'] as const).includes(p as ProviderName) ? (p as ProviderName) : 'fixture';
+  return (['gemini', 'astra', 'qwen', 'fixture', 'hybrid'] as const).includes(p as ProviderName) ? (p as ProviderName) : 'fixture';
 }
 
 export async function callProvider(name: ProviderName, input: ProviderInput): Promise<ProviderOutput> {
   if (name === 'fixture') return fixture(input);
+  if (name === 'hybrid') throw new ProviderError('hybrid is handled by hybrid.ts');
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Number(env('PROVIDER_TIMEOUT_MS')) || 45000);
   try {
@@ -193,7 +250,7 @@ export function estimateCost(out: ProviderOutput): number | null {
   if (out.provider === 'fixture') return 0;
   const rin = Number(env('COST_IN_PER_M'));
   const rout = Number(env('COST_OUT_PER_M'));
-  if (!rin && !rout) return null;
+  if (!rin && !rout) return out.provider === 'astra' ? astraUsd(out.tokensIn, out.tokensOut) : null;
   return ((out.tokensIn ?? 0) * (rin || 0) + (out.tokensOut ?? 0) * (rout || 0)) / 1e6;
 }
 

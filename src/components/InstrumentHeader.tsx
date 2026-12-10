@@ -14,7 +14,7 @@ export function VersionMeta({ v }: { v: PatchVersion }) {
   const secs = v.latency_ms >= 1000 ? `${(v.latency_ms / 1000).toFixed(1)} s` : `${v.latency_ms} ms`;
   return (
     <span className="vmeta" title={`v${v.version_number} · ${v.action}${v.instruction ? `: ${v.instruction}` : ''}`}>
-      {v.provider === 'fixture' ? <span className="fixture-chip">fixture</span> : <span>{v.provider}</span>}
+      {v.provider === 'fixture' ? <span className="fixture-chip">fixture</span> : <span>{v.provider === 'astra+stable-audio' ? 'Astra + Stable Audio' : v.provider}</span>}
       <span>{v.model}</span>
       <span>{secs}</span>
       {v.cost_usd != null && v.cost_usd > 0 && <span>${v.cost_usd.toFixed(4)}</span>}

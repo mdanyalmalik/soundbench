@@ -1,4 +1,4 @@
-import type { Patch } from '../engine/patch.ts';
+import type { AnyPatch } from '../engine/patch.ts';
 import type { MidiEvent } from '../engine/phrase.ts';
 
 export type PatchAction = 'generate' | 'redo' | 'refine';
@@ -19,7 +19,7 @@ export type PatchVersion = {
   parent_version_id: string | null;
   action: PatchAction;
   instruction: string | null;
-  patch: Patch;
+  patch: AnyPatch;
   status: VersionStatus;
   provider: string;
   model: string;
@@ -74,6 +74,8 @@ export type PatchErrorCode =
   | 'in_flight'
   | 'provider_error'
   | 'presenter_denied'
+  | 'provider_out_of_credits'
+  | 'provider_rate_limited'
   | 'network';
 
 export class PatchApiError extends Error {
@@ -108,5 +110,7 @@ export interface DataProvider {
   setVersionStatus(versionId: string, status: 'kept' | 'discarded'): Promise<PatchVersion>;
   saveTake(take: NewTake): Promise<Take>;
   loadTakeAudio(take: Take): Promise<Blob | null>;
+  /** Sampler (v2) source WAV; `samplePath` is the patch's `samples/{uid}/{id}.wav`. */
+  loadSample(samplePath: string): Promise<ArrayBuffer>;
   getBudget(): Promise<Budget>;
 }

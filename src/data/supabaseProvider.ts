@@ -118,6 +118,12 @@ export class SupabaseDataProvider implements DataProvider {
     return data as Take;
   }
 
+  async loadSample(samplePath: string): Promise<ArrayBuffer> {
+    const { data, error } = await this.sb.storage.from('samples').download(samplePath.replace(/^samples\//, ''));
+    if (error || !data) throw error ?? new Error('sample download failed');
+    return data.arrayBuffer();
+  }
+
   async loadTakeAudio(take: Take) {
     if (!take.storage_path) return null;
     const { data, error } = await this.sb.storage.from('takes').download(take.storage_path);

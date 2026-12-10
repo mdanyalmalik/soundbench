@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
-    "check:function": "deno check supabase/functions/patch/index.ts supabase/functions/stable-audio/index.ts",
+    "check:function": "deno check supabase/functions/patch/index.ts",
     "test:function": "deno test --allow-env supabase/functions/"
   },
   "dependencies": {

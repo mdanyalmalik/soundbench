@@ -6,9 +6,12 @@ import {
   REFERENCE_PHRASE_DURATION_S,
   decodeWav,
   encodeWav,
-  renderOffline,
+  isSamplerPatch,
+  loadSampleSource,
+  renderPatch,
+  type AnyPatch,
   type MidiEvent,
-  type Patch,
+  type SamplerSource,
 } from './audio/engineAdapter';
 import { InstrumentHeader } from './components/InstrumentHeader';
 import { CheckIcon } from './components/Icons';
@@ -99,6 +102,17 @@ function Studio({ provider }: { provider: DataProvider }) {
   const clockRef = useRef<{ t0: number; raf: number } | null>(null);
   const recRef = useRef<{ start: number; events: MidiEvent[]; versionId: string; instrumentId: string; timer: number } | null>(null);
   const intentKeys = useRef(new Map<string, string>());
+  // Decoded Stable Audio sources per sample_path (same object reused so the worklet gets it once).
+  const [sources, setSources] = useState<Map<string, SamplerSource | 'error'>>(new Map());
+  const sourcesRef = useRef(sources);
+  sourcesRef.current = sources;
+  const sampleLoads = useRef(new Set<string>());
+  const srcOf = (p: AnyPatch | undefined | null): SamplerSource | undefined => {
+    if (!p || !isSamplerPatch(p)) return undefined;
+    const s = sourcesRef.current.get(p.source.sample_path);
+    return s && s !== 'error' ? s : undefined;
+  };
+  const needsSample = (p: AnyPatch | undefined | null) => !!p && isSamplerPatch(p) && !srcOf(p);
 
   // ---------- derived ----------
   const instrument = snap.instruments.find((i) => i.id === selInst) ?? null;
@@ -113,7 +127,7 @@ function Studio({ provider }: { provider: DataProvider }) {
   const takeVersion = take ? (snap.versions.find((v) => v.id === take.version_id) ?? null) : null;
   const auditioning = !!candidate;
   const auditionVersion: PatchVersion | null = candidate ? (side === 'candidate' ? candidate : original) : null;
-  const livePatch: Patch = auditionVersion?.patch ?? current?.patch ?? DEFAULT_PATCH;
+  const livePatch: AnyPatch = auditionVersion?.patch ?? current?.patch ?? DEFAULT_PATCH;
   const livePatchRef = useRef(livePatch);
   livePatchRef.current = livePatch;
   const panelOpen = !!instrument && (refineOpen || auditioning);
@@ -153,7 +167,7 @@ function Studio({ provider }: { provider: DataProvider }) {
           return;
         }
         hostRef.current = h;
-        h.setPatch(livePatchRef.current);
+        h.setPatch(livePatchRef.current, srcOf(livePatchRef.current));
       })
       .catch((e) => setAudioError(`Audio engine failed to start: ${e instanceof Error ? e.message : e}`));
     return () => {
@@ -163,8 +177,31 @@ function Studio({ provider }: { provider: DataProvider }) {
 
   // Keep the live engine on the patch being played/auditioned.
   useEffect(() => {
-    hostRef.current?.setPatch(livePatch);
-  }, [livePatch]);
+    hostRef.current?.setPatch(livePatch, srcOf(livePatch));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [livePatch, sources]);
+
+  // Download + decode the Stable Audio samples of the patches in view (cached per sample_path).
+  useEffect(() => {
+    for (const p of [livePatch, takeVersion?.patch, original?.patch, candidate?.patch]) {
+      if (!p || !isSamplerPatch(p)) continue;
+      const path = p.source.sample_path;
+      if (sources.has(path) || sampleLoads.current.has(path)) continue;
+      sampleLoads.current.add(path);
+      provider
+        .loadSample(path)
+        .then((buf) => loadSampleSource(p, buf))
+        .then(
+          (src) => setSources((m) => new Map(m).set(path, src)),
+          (e) => {
+            setSources((m) => new Map(m).set(path, 'error'));
+            setNotice({ kind: 'error', text: `Couldn't load the instrument's sample: ${e instanceof Error ? e.message : e}` });
+          },
+        )
+        .finally(() => sampleLoads.current.delete(path));
+    }
+  }, [livePatch, takeVersion?.patch, original?.patch, candidate?.patch, sources, provider]);
+  const sampleLoading = needsSample(livePatch) && sources.get((livePatch as { source?: { sample_path: string } }).source?.sample_path ?? '') !== 'error';
 
   // Load + decode selected take's recorded audio (cached).
   useEffect(() => {
@@ -299,6 +336,10 @@ function Studio({ provider }: { provider: DataProvider }) {
     const host = hostRef.current;
     if (!host || tstate === 'recording' || tstate === 'saving') return;
     const patch = auditioning ? livePatch : take ? (takeVersion?.patch ?? livePatch) : livePatch;
+    if (needsSample(patch)) {
+      setNotice({ kind: 'info', text: 'Still loading the instrument sample…' });
+      return;
+    }
     const t0 = host.play(
       phrase.events,
       patch,
@@ -306,9 +347,10 @@ function Studio({ provider }: { provider: DataProvider }) {
         stopClock();
         setTstate('idle');
         setPlayheadS(null);
-        host.setPatch(livePatchRef.current);
+        host.setPatch(livePatchRef.current, srcOf(livePatchRef.current));
       },
       phrase.durationS,
+      srcOf(patch),
     );
     setTstate('playing');
     startClock(t0);
@@ -363,7 +405,7 @@ function Studio({ provider }: { provider: DataProvider }) {
   const stop = () => {
     if (tstate === 'recording') return void finishRecording();
     hostRef.current?.stop();
-    hostRef.current?.setPatch(livePatchRef.current);
+    hostRef.current?.setPatch(livePatchRef.current, srcOf(livePatchRef.current));
     stopClock();
     setTstate('idle');
     setPlayheadS(null);
@@ -374,8 +416,12 @@ function Studio({ provider }: { provider: DataProvider }) {
     const host = hostRef.current;
     const version = auditionVersion ?? current;
     if (!host || !instrument || !version) return;
+    if (needsSample(version.patch)) {
+      setNotice({ kind: 'info', text: 'Still loading the instrument sample…' });
+      return;
+    }
     host.stop();
-    host.setPatch(version.patch);
+    host.setPatch(version.patch, srcOf(version.patch));
     const start = host.startRecording();
     recRef.current = {
       start,
@@ -536,8 +582,12 @@ function Studio({ provider }: { provider: DataProvider }) {
     }
     // No stored audio: clean offline bounce of the MIDI through the take's version.
     const patch = takeVersion?.patch ?? livePatch;
+    if (needsSample(patch)) {
+      setNotice({ kind: 'info', text: 'Still loading the instrument sample…' });
+      return;
+    }
     const sr = 48000;
-    const ch = renderOffline(patch, take.midi_events, { sampleRate: sr, durationS: take.duration_s });
+    const ch = renderPatch(patch, take.midi_events, { sampleRate: sr, durationS: take.duration_s }, srcOf(patch));
     downloadBlob(new Blob([encodeWav(ch, sr)], { type: 'audio/wav' }), name);
   };
 
@@ -547,17 +597,20 @@ function Studio({ provider }: { provider: DataProvider }) {
     if (auditioning && auditionVersion) {
       // Same phrase rendered through original or candidate, so the edit is visible.
       const sr = 16000;
-      return { channels: renderOffline(auditionVersion.patch, phrase.events, { sampleRate: sr, durationS: phrase.durationS }), sampleRate: sr };
+      if (needsSample(auditionVersion.patch)) return null;
+      return { channels: renderPatch(auditionVersion.patch, phrase.events, { sampleRate: sr, durationS: phrase.durationS }, srcOf(auditionVersion.patch)), sampleRate: sr };
     }
     if (!take) return null;
     const a = takeAudio.get(take.id);
     if (a && a !== 'missing') return a;
     if (a === 'missing' && takeVersion) {
       const sr = 16000;
-      return { channels: renderOffline(takeVersion.patch, take.midi_events, { sampleRate: sr, durationS: take.duration_s }), sampleRate: sr };
+      if (needsSample(takeVersion.patch)) return null;
+      return { channels: renderPatch(takeVersion.patch, take.midi_events, { sampleRate: sr, durationS: take.duration_s }, srcOf(takeVersion.patch)), sampleRate: sr };
     }
     return null;
-  }, [tstate, auditioning, auditionVersion?.id, take?.id, takeAudio, takeVersion?.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tstate, auditioning, auditionVersion?.id, take?.id, takeAudio, takeVersion?.id, sources]);
 
   // ---------- render ----------
   if (loadError)
@@ -627,6 +680,7 @@ function Studio({ provider }: { provider: DataProvider }) {
         />
         <div className="content">
           {audioError && <div className="notice error">{audioError}</div>}
+          {sampleLoading && <div className="notice info">Loading the instrument sample…</div>}
           {notice && (
             <div className={`notice ${notice.kind}`} onClick={() => setNotice(null)}>
               {notice.text}
