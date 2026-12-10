@@ -108,3 +108,27 @@ Edge Function from pure engine code (no client upload):
 - Prompt builders live in `src/engine/prompts.ts` (`buildGeneratePrompt(brief)`, `buildRefinePrompt(patch, instruction)`),
   shared by the Edge Function and the audition harness so the app uses exactly what was auditioned.
 All of these modules are pure TS (no DOM, no Node APIs) so Deno can import them.
+
+## 5. Stable Audio (Stability AI) — sampler entry
+
+Source: https://docs.stability.ai/api-reference (read 2026-12-10). Base `https://api.stability.ai`,
+`Authorization: Bearer $STABILITY_API_KEY` (Edge Function secret only), multipart/form-data, `Accept: audio/*`.
+
+- Model `stable-audio-3` (default; env `STABLE_AUDIO_MODEL`), async:
+  - `POST /v2beta/audio/stable-audio/text-to-audio` fields: `prompt`, `model`, `duration` (1–380 s),
+    `seed` (0=random), `steps` (4–8, default 8), `cfg_scale` (1–25, default 1), `output_format` `wav`.
+  - `POST /v2beta/audio/stable-audio/audio-to-audio` same + `audio` (file; mp3/wav, **6–380 s long**),
+    `strength` (0–1; 0 = identical to input, 1 = ignore input).
+  - Both return `202 {"id"}` → poll `GET /v2beta/audio/results/{id}` (202 in-progress, 200 audio bytes,
+    404 expired; results kept 24 h, same key).
+  - Fallback `stable-audio-2.5` is synchronous at `/v2beta/audio/stable-audio-2/{text-to-audio,audio-to-audio}`
+    (input 6–190 s, strength min 0.01).
+- Cost: 8 credits per successful call, 1 credit = $0.01 → **$0.08/call**. Failed generations are not charged.
+  Balance: `GET /v1/user/balance` → `{"credits": n}`.
+- Errors: 400 bad_request, 401, 402 insufficient credits, 403 content_moderation, 413, 422, 429 (150 req/10 s), 500.
+  Body `{"id","name","errors":[...]}`. Map to our 502 provider_error and release the reservation.
+- Soundbench usage: text-to-audio `duration: 8` with prompt
+  "One isolated glassy electric-piano note, warm body, dry, no chords or accompaniment." → original sample.
+  audio-to-audio on that full 8 s original with prompt "Keep the glassy strike, shorten the ringing.",
+  `strength` 0.5 (env `STABLE_AUDIO_A2A_STRENGTH`) → refined sample.
+  The client/harness detects the root pitch (src/engine/pitch.ts) and plays it with the sampler (src/engine/sampler.ts).
