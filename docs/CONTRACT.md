@@ -132,3 +132,20 @@ Source: https://docs.stability.ai/api-reference (read 2026-12-10). Base `https:/
   audio-to-audio on that full 8 s original with prompt "Keep the glassy strike, shorten the ringing.",
   `strength` 0.5 (env `STABLE_AUDIO_A2A_STRENGTH`) → refined sample.
   The client/harness detects the root pitch (src/engine/pitch.ts) and plays it with the sampler (src/engine/sampler.ts).
+
+## Proposed changes (app agent)
+
+Additive; already implemented in the app and the Edge Functions:
+1. **Presenter code:** requests may include `presenter_code: string` together with
+   `use_presenter_credit: true`. The server compares it with the `PRESENTER_CODE` secret, and a
+   mismatch returns **403 `presenter_denied`**.
+2. **`budget` also returns `guest_limit`**, so the client can show "Demo credits n / m".
+3. **Read-only credits RPC:** `rpc('get_my_budget')` returns the same `budget` object, for use at page load.
+4. **Keep / discard RPC:** `rpc('set_version_status', { p_version_id, p_status: 'kept'|'discarded' })`.
+   It is owner-checked, works only on candidates, and on keep it moves `instruments.current_version_id`.
+   Clients have no direct UPDATE on versions.
+5. **Reused idempotency key, different body:** reusing an `idempotency_key` with a different request
+   returns 400 `invalid_request`. The key is bound to a hash of the request.
+6. **402 details:** the 402 body includes `error.pool` (`guest|global|presenter`) and `error.budget`.
+7. **`stable-audio` response:** `{ sample, signed_url, expires_in, latency_ms, cost_credits, cost_usd, model, seed, budget, deduplicated }`.
+   Credits are shared with `patch`, one per call. With `STABLE_AUDIO_PROVIDER=fixture` it returns an engine-rendered WAV at no cost.
